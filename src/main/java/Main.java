@@ -1,133 +1,101 @@
-import java.io.*;
-import java.util.*;
+import java.io.File;
+import java.util.Scanner;
 
 public class Main {
 
-    private static File findExecutable(String cmd) {
-        String path = System.getenv("PATH");
+    public static void main(String[] args) throws Exception {
+        Scanner scanner = new Scanner(System.in);
 
-        if (path == null) {
-            return null;
-        }
+        while (true) {
+            System.out.print("$ ");
 
-        String[] dirs = path.split(":");
+            // Split input into command and arguments
+            String input = scanner.nextLine(),
+                    command = !input.contains(" ") ? input : input.substring(0, input.indexOf(" ")),
+                    arguments = !input.contains(" ") ? "" : input.substring(input.indexOf(" ") + 1);
 
-        for (String dir : dirs) {
-            File file = new File(dir, cmd);
+            switch (command) {
+                case "exit":
+                    System.exit(0);
 
-            if (file.exists() && file.canExecute()) {
-                return file;
+                case "echo":
+                    System.out.println(arguments);
+                    break;
+
+                case "type":
+                    // Check if argument is a builtin, otherwise search PATH
+                    String[] shellBuiltins = {"exit", "echo", "type", "pwd", "cd"};
+                    boolean isShellBuiltin = false;
+
+                    for (String shellBuiltin : shellBuiltins) {
+                        if (arguments.equals(shellBuiltin)) {
+                            isShellBuiltin = true;
+                            break;
+                        }
+                    }
+                    if (isShellBuiltin) System.out.println(arguments + " is a shell builtin");
+                    else System.out.println(typePath(arguments));
+                    break;
+
+                case "pwd":
+                    System.out.println(System.getProperty("user.dir"));
+                    break;
+
+                case "cd":
+                    File dir;
+                    if (arguments.startsWith("/")) dir = new File(arguments);
+                    else if (arguments.startsWith("~")) dir = new File(System.getenv("HOME"));
+                    else dir = new File(System.getProperty("user.dir"), arguments);
+
+                    // getCanonicalPath resolves ../ and ./ — getAbsolutePath doesn't
+                    if (dir.exists() && dir.isDirectory())
+                        System.setProperty("user.dir", dir.getCanonicalPath());
+                    else System.out.println("cd: " + arguments + ": No such file or directory");
+                    break;
+
+                default:
+                    // For non-builtins: verify executable exists, then run it
+                    if (getExecutable(command) != null) {
+                        String[] fullCommand = getFullCommand(command, arguments);
+                        runProcess(fullCommand);
+                    } else System.out.println(input + ": command not found");
             }
+        }
+    }
+
+    // Walk each directory in PATH, return absolute path if executable found
+    public static String getExecutable(String command) {
+        String path = System.getenv("PATH");
+        String[] pathDirs = path.split(File.pathSeparator);
+
+        for (String pathDir : pathDirs) {
+            File file = new File(pathDir, command);
+            if (file.exists() && file.canExecute()) return file.getAbsolutePath();
         }
 
         return null;
     }
 
-    public static void main(String[] args) throws Exception {
-        Scanner sc = new Scanner(System.in);
+    // Return "cmd is /path/to/cmd" if found in PATH, else "cmd: not found"
+    public static String typePath(String command) {
+        String path = getExecutable(command);
+        if (path != null) return command + " is " + path;
 
-        String currentDir = System.getProperty("user.dir");
+        return command + ": not found";
+    }
 
-        while (true) {
-            System.out.print("$ ");
-            String input = sc.nextLine();
+    public static String[] getFullCommand(String command, String arguments) {
+        String[] commandArgs = arguments.split(" "),
+                fullCommand = new String[1 + commandArgs.length];
+        fullCommand[0] = command;
+        System.arraycopy(commandArgs, 0, fullCommand, 1, commandArgs.length);
 
-            if (input.isEmpty()) {
-                continue;
-            }
+        return fullCommand;
+    }
 
-            String[] parts = input.split(" ");
-
-            // exit
-            if (input.equals("exit")) {
-                break;
-            }
-
-            // echo
-            else if (parts[0].equals("echo")) {
-                if (parts.length > 1) {
-                    System.out.println(input.substring(5));
-                } else {
-                    System.out.println();
-                }
-            }
-
-            // pwd
-            else if (parts[0].equals("pwd")) {
-                System.out.println(currentDir);
-            }
-
-            // cd
-            else if (parts[0].equals("cd")) {
-
-                if (parts.length < 2) {
-                    continue;
-                }
-
-                File dir;
-
-                if (parts[1].startsWith("/")) {
-                    // Absolute path
-                    dir = new File(parts[1]);
-                } else {
-                    // Relative path
-                    dir = new File(currentDir, parts[1]);
-                }
-
-                if (dir.exists() && dir.isDirectory()) {
-                    currentDir = dir.getCanonicalPath();
-                } else {
-                    System.out.println("cd: " + parts[1] + ": No such file or directory");
-                }
-            }
-
-            // type
-            else if (parts[0].equals("type")) {
-
-                if (parts.length < 2) {
-                    continue;
-                }
-
-                String cmd = parts[1];
-
-                if (cmd.equals("echo")
-                        || cmd.equals("exit")
-                        || cmd.equals("type")
-                        || cmd.equals("pwd")
-                        || cmd.equals("cd")) {
-
-                    System.out.println(cmd + " is a shell builtin");
-                } else {
-
-                    File executable = findExecutable(cmd);
-
-                    if (executable != null) {
-                        System.out.println(cmd + " is " + executable.getAbsolutePath());
-                    } else {
-                        System.out.println(cmd + ": not found");
-                    }
-                }
-            }
-
-            // external commands
-            else {
-
-                File executable = findExecutable(parts[0]);
-
-                if (executable == null) {
-                    System.out.println(parts[0] + ": command not found");
-                    continue;
-                }
-
-                ProcessBuilder pb = new ProcessBuilder(parts);
-                pb.directory(new File(currentDir));
-                pb.inheritIO();
-
-                Process process = pb.start();
-                process.waitFor();
-            }
-        }
-
-        sc.close();
+    public static void runProcess(String[] fullCommand) throws Exception {
+        ProcessBuilder pb = new ProcessBuilder(fullCommand);
+        pb.inheritIO(); // Wire child process stdio to shell's stdio
+        pb.start().waitFor(); // Wait for process to finish before next prompt
     }
 }
