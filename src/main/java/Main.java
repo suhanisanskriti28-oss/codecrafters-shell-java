@@ -1,9 +1,5 @@
-import org.jline.reader.LineReader;
-import org.jline.reader.LineReaderBuilder;
-import org.jline.reader.impl.DefaultParser;
-import org.jline.reader.impl.completer.StringsCompleter;
-import org.jline.terminal.Terminal;
-import org.jline.terminal.TerminalBuilder;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -21,30 +17,24 @@ public class Main {
     private static Path pwd = Paths.get(System.getProperty("user.dir"));
 
     public static void main(String[] args) throws Exception {
-        Terminal terminal = TerminalBuilder.builder().system(true).build();
+BufferedReader reader =
+        new BufferedReader(new InputStreamReader(System.in));
 
-        DefaultParser parser = new DefaultParser();
-        parser.setEscapeChars(new char[0]);
+while (true) {
+    System.out.print("$ ");
+    System.out.flush();
 
-        StringsCompleter stringsCompleter = new StringsCompleter("echo", "exit");
+    String line = reader.readLine();
 
-        LineReader lineReader =
-                LineReaderBuilder.builder()
-                        .terminal(terminal)
-                        .completer(stringsCompleter)
-                        .parser(parser)
-                        .build();
-
-        String prompt = "$ ";
-
-        while (true) {
-            String line = lineReader.readLine(prompt);
-            if (line != null && !line.isEmpty()) {
-                Command command = parse(line);
-                run(command);
-            }
-        }
+    if (line == null) {
+        break;
     }
+
+    if (!line.isEmpty()) {
+        Command command = parse(line);
+        run(command);
+    }
+}
 
     enum CommandName {
         exit,
