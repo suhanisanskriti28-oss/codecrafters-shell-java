@@ -3,6 +3,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Scanner;
 
@@ -27,10 +28,15 @@ public class Main {
         String currentDir = System.getProperty("user.dir");
 
         List<Job> jobs = new ArrayList<>();
-        int nextJobId = 1;
 
         while (true) {
+            reapJobs(jobs, true);
+
             System.out.print("$ ");
+            if (!scanner.hasNextLine()) {
+                break;
+            }
+
             String input = scanner.nextLine();
 
             String[] words = parse(input);
@@ -152,51 +158,41 @@ public class Main {
             } else if (command.equals("jobs")) {
                 prepareStderrFile(stderrFile, appendStderr);
 
-                List<Job> aliveJobs = new ArrayList<>();
-                List<Job> doneJobs = new ArrayList<>();
+                List<Job> sortedJobs = new ArrayList<>(jobs);
+                sortedJobs.sort(Comparator.comparingInt(j -> j.jobId));
 
-                for (Job job : jobs) {
-                    if (job.process.isAlive()) {
-                        aliveJobs.add(job);
-                    } else {
-                        doneJobs.add(job);
-                    }
-                }
+                List<Job> completed = new ArrayList<>();
 
-                int currentIndex = jobs.size() - 1;
-                int previousIndex = jobs.size() - 2;
-
-                for (int i = 0; i < jobs.size(); i++) {
-                    Job job = jobs.get(i);
+                for (int i = 0; i < sortedJobs.size(); i++) {
+                    Job job = sortedJobs.get(i);
 
                     char marker = ' ';
-                    if (i == currentIndex) {
+                    if (i == sortedJobs.size() - 1) {
                         marker = '+';
-                    } else if (i == previousIndex) {
+                    } else if (i == sortedJobs.size() - 2) {
                         marker = '-';
                     }
 
-                    String line;
+                    String status;
+                    String commandText;
 
                     if (job.process.isAlive()) {
-                        line =
-                                "["
-                                        + job.jobId
-                                        + "]"
-                                        + marker
-                                        + "  "
-                                        + String.format("%-24s", "Running")
-                                        + job.command;
+                        status = "Running";
+                        commandText = job.command;
                     } else {
-                        line =
-                                "["
-                                        + job.jobId
-                                        + "]"
-                                        + marker
-                                        + "  "
-                                        + String.format("%-24s", "Done")
-                                        + job.command.replaceFirst("\\s*&$", "");
+                        status = "Done";
+                        commandText = job.command.replaceFirst("\\s*&$", "");
+                        completed.add(job);
                     }
+
+                    String line =
+                            "["
+                                    + job.jobId
+                                    + "]"
+                                    + marker
+                                    + "  "
+                                    + String.format("%-24s", status)
+                                    + commandText;
 
                     if (stdoutFile != null) {
                         writeStdout(stdoutFile, line + System.lineSeparator(), true);
@@ -205,7 +201,7 @@ public class Main {
                     }
                 }
 
-                jobs.removeIf(job -> !job.process.isAlive());
+                jobs.removeAll(completed);
             } else if (getExecutable(command) != null) {
                 ProcessBuilder pb = new ProcessBuilder(cmdWords);
                 pb.directory(new File(currentDir));
@@ -234,18 +230,18 @@ public class Main {
                     }
 
                     Process process = pb.start();
+                    int jobId = nextJobId(jobs);
 
                     jobs.add(
                             new Job(
-                                    nextJobId,
+                                    jobId,
                                     process.pid(),
                                     backgroundCommand != null
                                             ? backgroundCommand
                                             : String.join(" ", cmdWords),
                                     process));
 
-                    System.out.println("[" + nextJobId + "] " + process.pid());
-                    nextJobId++;
+                    System.out.println("[" + jobId + "] " + process.pid());
                 } else {
                     if (stdoutFile != null) {
                         if (appendStdout) {
@@ -281,6 +277,72 @@ public class Main {
         }
 
         scanner.close();
+    }
+
+    private static void reapJobs(List<Job> jobs, boolean printDone) {
+        List<Job> completed = new ArrayList<>();
+
+        for (Job job : jobs) {
+            if (!job.process.isAlive()) {
+                completed.add(job);
+            }
+        }
+
+        if (printDone) {
+            for (Job job : completed) {
+                char marker = getMarker(job, jobs);
+
+                System.out.println(
+                        "["
+                                + job.jobId
+                                + "]"
+                                + marker
+                                + "  "
+                                + String.format("%-24s", "Done")
+                                + job.command.replaceFirst("\\s*&$", ""));
+            }
+        }
+
+        jobs.removeAll(completed);
+    }
+
+    private static char getMarker(Job job, List<Job> jobs) {
+        int index = jobs.indexOf(job);
+
+        if (index == jobs.size() - 1) {
+            return '+';
+        }
+
+        if (index == jobs.size() - 2) {
+            return '-';
+        }
+
+        return ' ';
+    }
+
+    private static String stripTrailingAmpersand(String command) {
+        return command.replaceFirst("\\s*&$", "");
+    }
+
+    private static int nextJobId(List<Job> jobs) {
+        int id = 1;
+
+        while (true) {
+            boolean used = false;
+
+            for (Job job : jobs) {
+                if (job.jobId == id) {
+                    used = true;
+                    break;
+                }
+            }
+
+            if (!used) {
+                return id;
+            }
+
+            id++;
+        }
     }
 
     public static String type(String command) {
